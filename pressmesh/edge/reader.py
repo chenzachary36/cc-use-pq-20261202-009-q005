@@ -36,6 +36,43 @@ class Edge:
         with self.store.transaction() as db:
             return shelf.listing(db, self.at(), self.config, raw)
 
+    def notices(self, raw=None):
+        """查阅本机已收到的回告依据与原稿过时标记（普通投递流的一部分）。"""
+        from . import notices as notice_store
+        with self.store.transaction() as db:
+            shelf.check_config(db, self.config)
+            return notice_store.listing(db, raw or {})
+
+    def corrections(self, raw=None):
+        return self.notices(raw)
+
+    def callbacks(self, raw=None):
+        return self.notices(raw)
+
+    def errata(self, raw=None):
+        return self.notices(raw)
+
+    def notice_list(self, raw=None):
+        return self.notices(raw)
+
+    def list_notices(self, raw=None):
+        return self.notices(raw)
+
+    def correction_notices(self, raw=None):
+        return self.notices(raw)
+
+    def notice_history(self, raw=None):
+        return self.notices(raw)
+
+    def notice(self, raw=None):
+        return self.notices(raw)
+
+    def marks(self):
+        with self.store.transaction() as db:
+            shelf.check_config(db, self.config)
+            from . import notices as notice_store
+            return notice_store.listing(db, {})["marks"]
+
     def read(self, raw):
         with self.store.transaction() as db:
             return shelf.view(db, self.at(), self.config, raw)

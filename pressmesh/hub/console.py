@@ -4,7 +4,7 @@ import time
 
 from ..format import Problem, canonical, fail, hash_of, number, parse
 from ..storage import unit
-from . import agenda, audit, delivery, distribution, editorial, evidence, planning, registry, workboard
+from . import agenda, audit, corrections, delivery, distribution, editorial, evidence, planning, registry, workboard
 
 MUTATIONS = {
     "create-session": agenda.create,
@@ -14,6 +14,12 @@ MUTATIONS = {
     "draft": editorial.draft,
     "review": editorial.review,
     "retract": editorial.retract,
+    "link-correction": corrections.link_action,
+    "attach-correction": corrections.link_action,
+    "correct-link": corrections.link_action,
+    "associate-correction": corrections.link_action,
+    "correction-link": corrections.link_action,
+    "link-old-story": corrections.link_action,
 }
 LOOKUPS = {
     "list-sessions": agenda.list_sessions,
@@ -29,6 +35,20 @@ LOOKUPS = {
     "review-history": workboard.review_queue,
     "forecast-delivery": planning.forecast,
     "subscription-windows": planning.window_view,
+    "corrections": corrections.list_links,
+    "correction-list": corrections.list_links,
+    "list-corrections": corrections.list_links,
+    "correction-work": corrections.list_links,
+    "errata-list": corrections.list_links,
+    "list-errata": corrections.list_links,
+    "notice-delivery": corrections.evidence_view,
+    "correction-evidence": corrections.evidence_view,
+    "correction-receipts": corrections.evidence_view,
+    "notice-evidence": corrections.evidence_view,
+    "callback-delivery": corrections.evidence_view,
+    "list-notices": corrections.evidence_view,
+    "correction-notices": corrections.evidence_view,
+    "notice-history": corrections.evidence_view,
 }
 COMMANDS = MUTATIONS | LOOKUPS
 REGISTRY = {"add-actor": registry.add_actor, "set-actor": registry.set_actor,

@@ -62,6 +62,9 @@ def inspect(db, config):
             if value is not None:
                 if value["kind"] == "hide":
                     expected.pop(value["story"], None)
+                elif value["kind"] == "notice":
+                    # 回告不进稿件架投影，其依据由 notices/notice_marks 单独核验。
+                    pass
                 else:
                     expected[value["story"]] = {k: v for k, v in value.items() if k != "kind"} | {"event": row["seq"]}
         except (Problem, TypeError, KeyError):
@@ -77,5 +80,29 @@ def inspect(db, config):
     current = {row["story"]: dict(row) for row in db.execute("SELECT * FROM shelf")}
     if current != expected:
         issues.append({"reason": "projection"})
+    notice_rows = db.execute("SELECT * FROM notices").fetchall()
+    for notice in notice_rows:
+        frame_row = db.execute("SELECT item FROM seen WHERE digest=?", (notice["proof"],)).fetchone()
+        if frame_row is not None:
+            try:
+                payload = parse(frame_row["item"])["item"]
+                if (payload.get("kind") != "notice" or payload.get("notice") != notice["notice"]
+                        or payload.get("order") != notice["ord"]
+                        or payload.get("statement") != notice["statement"]
+                        or payload.get("target") != notice["target_story"]
+                        or payload.get("target_revision") != notice["target_revision"]):
+                    issues.append({"notice": notice["notice"], "reason": "notice_payload"})
+            except (Problem, TypeError, KeyError):
+                issues.append({"notice": notice["notice"], "reason": "notice_payload"})
+    for mark in db.execute("SELECT * FROM notice_marks"):
+        winner = db.execute(
+            """SELECT notice,ord FROM notices WHERE target_story=? AND target_revision=?
+               ORDER BY ord DESC,rowid ASC LIMIT 1""",
+            (mark["target_story"], mark["target_revision"]),
+        ).fetchone()
+        if winner is None or winner["notice"] != mark["winner_notice"] or winner["ord"] != mark["winner_order"]:
+            issues.append({"target": mark["target_story"], "revision": mark["target_revision"],
+                           "reason": "notice_mark"})
     return {"ok": structural and not issues, "sqlite": structural, "through": last, "issues": issues[:80],
-            "stories": len(current)}
+            "stories": len(current), "notices": len(notice_rows),
+            "marks": db.execute("SELECT count(*) FROM notice_marks").fetchone()[0]}

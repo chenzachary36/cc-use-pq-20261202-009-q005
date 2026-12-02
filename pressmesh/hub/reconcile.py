@@ -20,7 +20,8 @@ def inspect(db, journal):
     if sqlite and references:
         proofs = (ledger_links.record_events(db),) if history["valid"] else ()
         for checker in (revisions(db), transfers(db), projections(db), audited(db),
-                      queue_checks.reviews(db), queue_checks.offers(db), queue_checks.request_bindings(db)) + proofs:
+                      queue_checks.reviews(db), queue_checks.offers(db), queue_checks.request_bindings(db),
+                      corrections(db)) + proofs:
             try:
                 for finding in checker:
                     if len(findings) == 70:
@@ -31,7 +32,8 @@ def inspect(db, journal):
             if len(findings) >= 70:
                 break
     counts = {name: db.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
-              for name in ("desks", "stories", "queue", "offers", "acknowledgements", "sessions")}
+              for name in ("desks", "stories", "queue", "offers", "acknowledgements", "sessions",
+                           "corrections", "notice_deliveries")}
     return {"ok": sqlite and references and not findings and history["valid"],
             "sqlite": sqlite, "references": references, "history": history, "findings": findings, "counts": counts}
 
@@ -121,6 +123,8 @@ def projections(db):
         expected = {}
         for row in db.execute("SELECT * FROM queue WHERE desk=? AND epoch=? ORDER BY seq", (code, node["epoch"])):
             item = parse(row["event"])["item"]
+            if item is not None and item.get("kind") == "notice":
+                continue
             expected[item["story"]] = (item["revision"], int(item["kind"] == "show"), row["seq"], item.get("until"))
         present = {row["story"]: (row["revision"], row["visible"], row["event"], row["until"])
                    for row in db.execute("SELECT * FROM projection WHERE desk=?", (code,))}
@@ -137,3 +141,55 @@ def audited(db):
         current = (row["reviewer"], row["approved"], row["state"])
         if reviews.get((row["story"], row["revision"])) != current:
             yield issue("revision", row["story"], "review_audit", revision=row["revision"])
+
+
+def corrections(db):
+    """更正关联、回告事件与真实收件名单必须互相吻合。"""
+    from . import corrections as correction_flow
+    for row in db.execute("SELECT * FROM corrections ORDER BY story,revision"):
+        rev = editorial.revision(db, row["story"], row["revision"])
+        if rev is None:
+            yield issue("correction", row["story"], "missing_revision", revision=row["revision"])
+            continue
+        if row["state"] == "pending" and rev["state"] != "pending":
+            yield issue("correction", row["story"], "link_state", revision=row["revision"])
+        if row["state"] == "approved":
+            if rev["state"] != "approved" or not row["reviewer"] or row["order_no"] < 1:
+                yield issue("correction", row["story"], "approval", revision=row["revision"])
+        if row["state"] == "declined" and rev["state"] != "declined":
+            yield issue("correction", row["story"], "decline", revision=row["revision"])
+    for key in db.execute(
+            """SELECT target,target_revision,count(*) AS total,count(DISTINCT order_no) AS distinct_orders
+               FROM corrections WHERE state='approved' GROUP BY target,target_revision"""):
+        if key["total"] != key["distinct_orders"]:
+            yield issue("correction", key["target"], "order_unique", revision=key["target_revision"])
+    for delivery in db.execute("SELECT * FROM notice_deliveries"):
+        corr = db.execute("SELECT * FROM corrections WHERE story=? AND revision=?",
+                          (delivery["story"], delivery["revision"])).fetchone()
+        queue_row = db.execute(
+            "SELECT * FROM queue WHERE desk=? AND epoch=? AND seq=?",
+            (delivery["desk"], delivery["epoch"], delivery["seq"]),
+        ).fetchone()
+        if corr is None or queue_row is None:
+            yield issue("notice", delivery["desk"], "delivery_link", seq=delivery["seq"])
+            continue
+        item = parse(queue_row["event"])["item"]
+        expected_id = correction_flow.notice_id(corr["story"], corr["revision"])
+        if (item is None or item.get("kind") != "notice" or item.get("notice") != expected_id
+                or item.get("order") != corr["order_no"] or item.get("target") != corr["target"]
+                or item.get("target_revision") != corr["target_revision"]
+                or item.get("statement") != corr["statement"] or item.get("released") != corr["notice_at"]):
+            yield issue("notice", delivery["desk"], "payload_link", seq=delivery["seq"])
+        # 隐私边界：收到回告的站必须真实领到过所指旧发布正文。
+        recipients = correction_flow.target_receipts(db, corr["target"], corr["target_revision"])
+        if delivery["desk"] not in recipients:
+            yield issue("notice", delivery["desk"], "roster_leak", seq=delivery["seq"])
+    for queue_row in db.execute("SELECT * FROM queue ORDER BY desk,epoch,seq"):
+        item = parse(queue_row["event"])["item"]
+        if item is not None and item.get("kind") == "notice":
+            tracked = db.execute(
+                "SELECT 1 FROM notice_deliveries WHERE desk=? AND epoch=? AND seq=?",
+                (queue_row["desk"], queue_row["epoch"], queue_row["seq"]),
+            ).fetchone()
+            if tracked is None:
+                yield issue("notice", queue_row["desk"], "untracked_event", seq=queue_row["seq"])

@@ -2,6 +2,7 @@
 
 from .. import packet
 from ..format import ZERO, canonical, fail, fields, hash_of, hidden, ident, number, page, parse
+from . import notices as notice_store
 
 
 def endpoint(db):
@@ -47,7 +48,10 @@ def apply(db, at, config, raw):
         material = one["item"]
         db.execute("INSERT INTO seen VALUES(?,?,?)", (number, proof, canonical(one)))
         if material is not None:
-            project(db, material, number)
+            if material["kind"] == "notice":
+                notice_store.apply_notice(db, at, material, number, proof)
+            else:
+                project(db, material, number)
     until = value["until"] if value["through"] == value["tip"] else 0
     db.execute("UPDATE endpoint SET high=?,head=?,last_packet=?,serial=?,refreshed=?,read_until=? WHERE code=?",
                (value["through"], value["head"], checksum, value["serial"], value["at"], until, code))
@@ -79,10 +83,11 @@ def project(db, item, seq):
 def status(db, at):
     current = endpoint(db)
     if not current:
-        return {"state": "uninitialised", "readable": False}
+        return {"state": "uninitialised", "readable": False, "outdated_marks": 0}
     state = "ready" if current["read_until"] > at >= current["refreshed"] - packet.SKEW else "paused"
+    outdated = db.execute("SELECT count(*) FROM notice_marks").fetchone()[0]
     return {name: current[name] for name in ("code", "epoch", "high", "head", "serial", "refreshed", "read_until")} | {
-        "state": state, "readable": state == "ready",
+        "state": state, "readable": state == "ready", "outdated_marks": outdated,
     }
 
 
@@ -95,7 +100,9 @@ def check_config(db, config):
 
 def listing(db, at, config, raw):
     check_config(db, config)
-    fields(raw, optional=("session", "after", "limit"))
+    fields(raw, optional=("session", "after", "limit", "kind", "target", "target_revision", "story"))
+    if raw.get("kind") == "notice" or "target" in raw:
+        return notice_store.listing(db, raw)
     state = status(db, at)
     if not state["readable"]:
         fail("read_paused", "请获取最新已完整同步的投递批次")
@@ -105,8 +112,17 @@ def listing(db, at, config, raw):
         conditions.append("session=?")
         args.append(ident(raw["session"]))
     rows = db.execute(f"SELECT * FROM shelf WHERE {' AND '.join(conditions)} ORDER BY story LIMIT ?", (*args, size + 1)).fetchall()
-    return {"items": [{k: r[k] for k in ("story", "session", "title", "revision", "released")} for r in rows[:size]],
-            "next": rows[size - 1]["story"] if len(rows) > size else None}
+    items = []
+    for row in rows[:size]:
+        item = {k: row[k] for k in ("story", "session", "title", "revision", "released")}
+        mark = notice_store.mark_for(db, row["story"], row["revision"])
+        item["outdated"] = mark is not None
+        item["stale"] = mark is not None
+        if mark is not None:
+            item["notice"] = mark["winner_notice"]
+            item["notice_order"] = mark["winner_order"]
+        items.append(item)
+    return {"items": items, "next": rows[size - 1]["story"] if len(rows) > size else None}
 
 
 def view(db, at, config, raw):
@@ -114,7 +130,19 @@ def view(db, at, config, raw):
     fields(raw, ("story",))
     if not status(db, at)["readable"]:
         fail("read_paused", "请获取最新已完整同步的投递批次")
-    row = db.execute("SELECT * FROM shelf WHERE story=? AND released<=? AND until>?", (ident(raw["story"]), at, at)).fetchone()
+    story = ident(raw["story"])
+    row = db.execute("SELECT * FROM shelf WHERE story=? AND released<=? AND until>?", (story, at, at)).fetchone()
     if row is None:
+        notice = notice_store.get_notice(db, story)
+        if notice is not None:
+            return notice
         hidden()
-    return dict(row)
+    result = dict(row)
+    mark = notice_store.mark_for(db, row["story"], row["revision"])
+    result["outdated"] = mark is not None
+    result["stale"] = mark is not None
+    if mark is not None:
+        result["notice"] = mark["winner_notice"]
+        result["notice_order"] = mark["winner_order"]
+        result["notice_statement"] = notice_store.statement_for(db, mark["winner_notice"])
+    return result

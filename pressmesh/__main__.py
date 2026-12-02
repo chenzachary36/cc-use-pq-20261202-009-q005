@@ -20,6 +20,7 @@ def cli():
     parser = argparse.ArgumentParser(description="现场简报安全中继")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("demo")
+    commands.add_parser("demo-correction")
     setup = commands.add_parser("init")
     setup.add_argument("purpose", choices=("hub", "edge"))
     setup.add_argument("database", type=Path)
@@ -95,6 +96,11 @@ def edge_options(commands):
     queue.add_argument("--session")
     queue.add_argument("--after")
     queue.add_argument("--limit", type=int, default=25)
+    notices = actions.add_parser("notices", aliases=["corrections", "callbacks", "errata"])
+    notices.add_argument("--target")
+    notices.add_argument("--story")
+    notices.add_argument("--target-revision", type=int)
+    notices.add_argument("--limit", type=int, default=50)
     read = actions.add_parser("read")
     read.add_argument("story")
     read.add_argument("output", type=Path)
@@ -155,6 +161,10 @@ def handle_edge(args):
     if args.action == "list":
         preferred = {key: getattr(args, key) for key in ("session", "after", "limit") if getattr(args, key) is not None}
         return edge.list(preferred)
+    if args.action in ("notices", "corrections", "callbacks", "errata"):
+        query = {key: getattr(args, key) for key in ("target", "story", "target_revision", "limit")
+                 if getattr(args, key) is not None}
+        return edge.notices(query)
     files.reserve(args.output)
     if args.action == "request":
         result = edge.request(args.limit)
@@ -171,6 +181,9 @@ def run(args):
     if args.command == "demo":
         from .demo import demo
         return demo()
+    if args.command == "demo-correction":
+        from .demo import correction_demo
+        return correction_demo()
     if args.command == "init":
         store = Store(args.database, HUB if args.purpose == "hub" else EDGE)
         store.initialise()

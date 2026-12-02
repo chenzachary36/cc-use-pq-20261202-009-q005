@@ -56,17 +56,40 @@ def item(value):
         return
     if not isinstance(value, dict):
         fail("fields", "投递内容须为对象")
-    kind = choose(value.get("kind"), {"show", "hide"}, "变更类型")
+    kind = choose(value.get("kind"), {"show", "hide", "notice"}, "变更类型")
     base_fields = ("kind", "story", "revision")
-    fields(value, base_fields + ("session", "title", "body", "released", "until") if kind == "show" else base_fields)
-    ident(value["story"])
-    number(value["revision"], "版本", 1, MAX_SEQ)
     if kind == "show":
+        fields(value, base_fields + ("session", "title", "body", "released", "until"))
+        ident(value["story"])
+        number(value["revision"], "版本", 1, MAX_SEQ)
         ident(value["session"])
         text(value["title"], "标题", 120)
         text(value["body"], "正文", 3200)
         released = number(value["released"], "发布时间")
         number(value["until"], "授予截止", released + 1)
+    elif kind == "hide":
+        fields(value, base_fields)
+        ident(value["story"])
+        number(value["revision"], "版本", 1, MAX_SEQ)
+    else:
+        fields(value, base_fields + ("notice", "order", "session", "target", "target_revision",
+                                     "statement", "released"),
+               ("target_epoch", "target_sequence", "notice_id", "order_no", "correction_story",
+                "correction_revision", "old_story", "old_revision", "text", "notify_at",
+                "notice_at"))
+        ident(value["notice"], "回告编号")
+        number(value["order"], "勘误顺序", 1, MAX_SEQ)
+        ident(value["story"], "更正稿编号")
+        number(value["revision"], "更正稿版本", 1, MAX_SEQ)
+        ident(value["session"], "新场次")
+        ident(value["target"], "旧稿编号")
+        number(value["target_revision"], "所指旧发布", 1, MAX_SEQ)
+        text(value["statement"], "更正说明", 600)
+        number(value["released"], "回告可通知时刻")
+        if "target_epoch" in value:
+            number(value["target_epoch"], "旧稿收件代次", 1)
+        if "target_sequence" in value:
+            number(value["target_sequence"], "旧稿收件序号", 1, MAX_SEQ)
 
 
 def frame(raw):
@@ -107,6 +130,8 @@ def batch(key, raw, at):
         ):
             fail("batch_window", "该正文在签收文件产生时没有有效刊发权")
         parent = proof
+        if entry["item"] is not None and entry["item"]["kind"] == "notice" and entry["item"]["released"] > value["at"]:
+            fail("batch_window", "该回告在签收文件产生时尚未到通知时刻")
     if parent != digest(value["head"]):
         fail("batch_chain", "批次末端摘要不一致")
     return value

@@ -60,11 +60,14 @@ def advance(db, at, audit, desk=None):
         if count:
             total += count
             audit.append(db, at, "scheduler", "stream_advanced", row["code"], {"events": count, "epoch": row["epoch"]})
-    return {"revisions": activated, "events": total}
+    from . import corrections
+    notices = corrections.distribute(db, at, audit, desk=desk)
+    return {"revisions": activated, "events": total, "notices": notices}
 
 
 def visible_event(db, node, item, sequence):
-    if item["kind"] == "hide":
+    if item["kind"] in ("hide", "notice"):
+        # 撤回与更正回告由各自的投影/名单追踪，不随稿件可见性投影被掩码。
         return item
     latest = db.execute("SELECT visible,event FROM projection WHERE desk=? AND story=?",
                         (node["code"], item["story"])).fetchone()

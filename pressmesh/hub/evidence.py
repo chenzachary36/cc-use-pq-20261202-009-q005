@@ -45,8 +45,17 @@ def item_status(db, desk, epoch, row):
     original = parse(row["event"])["item"]
     visible = first_confirmation(db, desk, epoch, row["seq"], True)
     masked = first_confirmation(db, desk, epoch, row["seq"], False)
-    return {"sequence": row["seq"], "story": original["story"], "revision": original["revision"],
+    status = {"sequence": row["seq"], "story": original["story"], "revision": original["revision"],
             "kind": original["kind"], "hash": row["digest"], "confirmed_payload": visible, "confirmed_mask": masked}
+    if original is not None and original.get("kind") == "notice":
+        status.update({"notice": original.get("notice"), "order": original.get("order"),
+                       "target": original.get("target"),
+                       "target_revision": original.get("target_revision"),
+                       "statement": original.get("statement"),
+                       "released": original.get("released"),
+                       "target_epoch": original.get("target_epoch"),
+                       "target_sequence": original.get("target_sequence")})
+    return status
 
 
 def progress(db, actor, at, raw, audit):

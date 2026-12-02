@@ -109,6 +109,9 @@ def confirm(db, at, raw, audit):
         db.execute("UPDATE channels SET ack=?,ack_hash=? WHERE desk=? AND epoch=?", (through, ack["head"], code, epoch))
     if seen.rowcount:
         audit.append(db, at, code, "packet_confirmed", code, {"through": through, "packet": ack["packet"], "epoch": epoch})
+    # 晚到的原稿持久确认可能扩大旧读者名单：立即据此补发已到点的回告。
+    from . import corrections
+    corrections.distribute(db, at, audit, desk=code)
     return {"desk": code, "epoch": epoch, "through": max(through, before["ack"]), "advanced": advanced}
 
 

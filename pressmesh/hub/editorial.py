@@ -24,7 +24,9 @@ def stripped(row):
 
 def draft(db, person, at, raw, audit):
     require(person, "editor")
-    fields(raw, ("story", "session", "title", "body", "audiences", "embargo"), ("base",))
+    from .corrections import LINK_KEYS, NESTED_KEYS, record_draft
+    fields(raw, ("story", "session", "title", "body", "audiences", "embargo"),
+           ("base",) + LINK_KEYS + NESTED_KEYS)
     code = ident(raw["story"])
     event = agenda.active_session(db, raw["session"])
     title, body = text(raw["title"], "标题", 120), text(raw["body"], "正文", 3200)
@@ -55,12 +57,19 @@ def draft(db, person, at, raw, audit):
     audit.append(db, at, person.code, "draft_submitted", code,
                  {"revision": latest, "embargo": embargo, "audiences": recipients,
                   "digest": hash_of({"title": title, "body": body, "embargo": embargo, "audiences": recipients})})
-    return {"story": code, "revision": latest, "state": "pending"}
+    link = record_draft(db, at, person, raw, code, latest, audit)
+    result = {"story": code, "revision": latest, "state": "pending"}
+    if link:
+        result["correction"] = {key: link[key] for key in ("target", "target_revision", "notice_at")}
+        result["corrects"] = link["target"]
+        result["notice_at"] = link["notice_at"]
+    return result
 
 
 def review(db, person, at, raw, audit):
     require(person, "reviewer")
-    fields(raw, ("story", "revision", "accept"), ("reason",))
+    from .corrections import TIME_KEYS, reviewed as review_correction
+    fields(raw, ("story", "revision", "accept"), ("reason",) + TIME_KEYS)
     row = story(db, raw["story"])
     agenda.active_session(db, row["session"])
     count = number(raw["revision"], "版本", 1)
@@ -75,7 +84,15 @@ def review(db, person, at, raw, audit):
     db.execute("UPDATE revisions SET state=?,reviewer=?,approved=?,reason=? WHERE story=? AND revision=?",
                (state, person.code, at, cause, row["code"], count))
     audit.append(db, at, person.code, "revision_reviewed", row["code"], {"revision": count, "state": state})
-    return {"story": row["code"], "revision": count, "state": state}
+    correction = review_correction(db, person, at, row["code"], count, accepted, raw, audit)
+    result = {"story": row["code"], "revision": count, "state": state}
+    if correction:
+        result["correction"] = correction
+        if correction.get("notice_at") is not None:
+            result["notice_at"] = correction["notice_at"]
+        if correction.get("order") is not None:
+            result["order"] = correction["order"]
+    return result
 
 
 def activate(db, at, audit):

@@ -72,6 +72,19 @@ CREATE TABLE requests(
 CREATE TABLE operations(
  actor TEXT NOT NULL, request TEXT NOT NULL, body_hash TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(actor,request)
 );
+CREATE TABLE corrections(
+ story TEXT NOT NULL, revision INTEGER NOT NULL, target TEXT NOT NULL, target_revision INTEGER NOT NULL,
+ statement TEXT NOT NULL, notice_at INTEGER NOT NULL, order_no INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL, created INTEGER NOT NULL, reviewer TEXT, approved INTEGER, reason TEXT,
+ PRIMARY KEY(story,revision)
+);
+CREATE TABLE notice_deliveries(
+ story TEXT NOT NULL, revision INTEGER NOT NULL, desk TEXT NOT NULL, epoch INTEGER NOT NULL,
+ seq INTEGER NOT NULL, created INTEGER NOT NULL,
+ PRIMARY KEY(story,revision,desk,epoch),
+ FOREIGN KEY(desk,epoch) REFERENCES channels(desk,epoch)
+);
+CREATE INDEX notice_deliveries_desk ON notice_deliveries(desk,epoch);
 CREATE TABLE logs(
  seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL,
  subject TEXT NOT NULL, detail BLOB NOT NULL, previous TEXT NOT NULL, proof TEXT NOT NULL
@@ -90,6 +103,17 @@ CREATE TABLE shelf(
 CREATE INDEX shelf_session ON shelf(session,story);
 CREATE TABLE packet_receipts(
  checksum TEXT PRIMARY KEY, through INTEGER NOT NULL, packet_at INTEGER NOT NULL, result BLOB NOT NULL, dispatched BLOB NOT NULL, reported INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE notices(
+ notice TEXT PRIMARY KEY, correction_story TEXT NOT NULL, correction_revision INTEGER NOT NULL, ord INTEGER NOT NULL,
+ target_story TEXT NOT NULL, target_revision INTEGER NOT NULL, statement TEXT NOT NULL, released INTEGER NOT NULL,
+ seq INTEGER NOT NULL, proof TEXT NOT NULL, received INTEGER NOT NULL
+);
+CREATE INDEX notices_target ON notices(target_story,target_revision);
+CREATE TABLE notice_marks(
+ target_story TEXT NOT NULL, target_revision INTEGER NOT NULL, winner_notice TEXT NOT NULL,
+ winner_order INTEGER NOT NULL, updated INTEGER NOT NULL,
+ PRIMARY KEY(target_story,target_revision)
 );
 """
 
